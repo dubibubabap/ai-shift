@@ -46,7 +46,12 @@ def checked(routes):
         model = route.get("model")
         if not isinstance(model, str) or re.search(r"(^|/)(sk-|AIza|ghp_|ya29\.|Bearer )", model):
             raise ValueError("모델 이름만 입력하세요. 키를 입력하면 안 됩니다.")
-        cleaned.append({k:route[k] for k in ("kind","model","confirmed","expiry","port") if k in route})
+        item = {k:route[k] for k in ("kind","model","confirmed","expiry","port") if k in route}
+        if item["kind"]=="subscription" and route.get("group"):
+            if not re.fullmatch(r"[\w.-]{1,64}",route["group"]):
+                raise ValueError("공유 한도 이름을 확인하세요.")
+            item["group"] = route["group"]
+        cleaned.append(item)
     validate(cleaned)
     return cleaned
 
@@ -108,6 +113,7 @@ def add_route(routes, cmd):
         date = input("사용 종료 시각 (PC 현지 시간, YYYY-MM-DD HH:MM) > ").strip()
         expiry = datetime.strptime(date,"%Y-%m-%d %H:%M").timestamp()
         print("무료 잔액이나 초과 과금 차단을 자동 확인할 수 없습니다.")
+        print("자동 인계에서 제외됩니다. 직접 요청도 매번 별도 승인 창에서 확인해야 합니다.")
         if input("잔여 크레딧과 제공자 측 추가 과금 차단을 확인했으면 yes > ").strip().lower() != "yes":
             return routes
         extra = [dict(kind=cmd,model=name,expiry=expiry,confirmed=True)]
@@ -127,7 +133,7 @@ def setup(home, candidates, routes, bridge):
         print("\n--- AI Shift 연결 설정 ---")
         show(routes)
         print("Gemini 웹", "파일 교환 활성" if bridge else "복사 · 붙여넣기")
-        print("free 무료 | sub 구독 | openai, claude, gemini API | local 로컬 | web 동기화 폴더")
+        print("free 무료 | sub 구독 | group 한도 묶기 | openai, claude, gemini API | local 로컬 | web 동기화 폴더")
         cmd = input("연결 추가, del 번호, clear 초기화, Enter 저장 및 시작 > ").strip().lower()
         try:
             if not cmd:
@@ -140,6 +146,12 @@ def setup(home, candidates, routes, bridge):
                 if not 1 <= index <= len(routes):
                     raise ValueError
                 routes = routes[:index-1]+routes[index:]
+            elif cmd == "group":
+                name = input("공급자에서 공유를 확인한 한도 이름 (빈칸은 묶음 해제) > ").strip()
+                indexes = {int(n)-1 for n in input("구독 번호를 공백으로 구분 > ").split()}
+                if not indexes or any(i<0 or i>=len(routes) or routes[i]["kind"]!="subscription" for i in indexes):
+                    raise ValueError
+                routes = checked([dict(r,group=name) if i in indexes else r for i,r in enumerate(routes)])
             elif cmd == "free":
                 raw = input("무료 모델 번호 (예: 1 3 또는 all) > ")
                 extra = free_routes(select(candidates,raw))
@@ -158,7 +170,7 @@ def setup(home, candidates, routes, bridge):
                     bridge = None
             else:
                 routes = add_route(routes,cmd)
-        except (ValueError, OSError, OverflowError):
+        except (ValueError, OSError, OverflowError, IndexError):
             print("등록할 수 없습니다. 중복, 번호, 포트, 모델 ID와 유효기간을 확인하세요.")
 
 

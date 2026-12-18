@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, providers
+from . import __version__, providers, policy
 from .engine import Engine
 
 
@@ -97,6 +97,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/new":
                 if "panel_mode" in params or any(type(params.get(k,False)) is not bool for k in ("demo","external","merge")):
                     raise TypeError
+                routes = params.get("routes",[])
+                if any(policy.direct(r) for r in routes) and not all(policy.direct(r) for r in routes):
+                    raise ValueError("직접 API는 자동 전환에서 제외됩니다. API만 선택하세요.")
                 data = {"id":engine.create(**params)}
             elif url.path == "/api/control":
                 engine.control(params["id"],params["action"])
@@ -140,6 +143,11 @@ class Handler(BaseHTTPRequestHandler):
 def launch(home, port, open_browser):
     with lock_home(home):
         engine = Engine(home,scope="dashboard")
+        policy.install_gate(engine)
+        for job in engine.jobs.values():
+            if any(policy.direct(r) for r in job["routes"]) and any(
+                    s["state"] in ("queued","waiting") for s in job["steps"]):
+                engine.control(job["id"],"pause")
         with Server(engine, port) as server:
             print("AI Shift", __version__, server.origin, "(Ctrl+C to stop)", flush=True)
             if open_browser:

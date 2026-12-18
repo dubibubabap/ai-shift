@@ -1,10 +1,12 @@
 """Text adapters. Never execute generated code or accept user-defined shell commands."""
 import json
+from functools import lru_cache
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -29,10 +31,31 @@ def check_error(data, status=0, retry=0):
     nested = data.get("data")
     if isinstance(nested, dict):
         data = {**data, **nested}
-    status = str(data.get("statusCode", status))
-    if status in ("401", "403"):
+    # Transport status wins over any conflicting provider payload.
+    status = str(status or data.get("statusCode") or data.get("status") or 0)
+    if status == "403":
+        raise Failure("denied")
+    if status == "401":
         raise Failure("auth")
+    ms = data.get("retryAfterMs")
+    if type(ms) in (int, float) and 0 < ms < 10**12:
+        retry = max(retry, ms / 1000)
+    response = data.get("response")
+    body = response.get("body") if isinstance(response, dict) else None
+    if isinstance(body, str) and len(body) <= 32768:
+        try:
+            doc = json.loads(body)
+        except (ValueError, RecursionError):
+            doc = None
+        if isinstance(doc, dict) and isinstance(doc.get("error"), dict):
+            details = doc["error"]
+            data = {**data, **{k:details[k] for k in ("code","reset_at","resets_at") if k in details}}
     code = str(data.get("code") or data.get("type") or data.get("name") or "").lower()
+    kind = str(data.get("type", "")).lower()
+    if kind == "provider.rate-limit":
+        raise Failure("cooldown", retry or 60)
+    if kind == "provider.quota" and status == "429" and code in ("provider.quota","monthly_quota_exceeded"):
+        raise Failure("exhausted", retry)
     message = str(data.get("message", "")).lower()
     if code in {"insufficient_quota", "credit_balance_exhausted", "usage_limit_reached",
                 "quota_exhausted", "subscription_limit_reached"} or re.search(
@@ -40,7 +63,7 @@ def check_error(data, status=0, retry=0):
             r"credit balance is too low|monthly usage limit reached", message):
         reset = data.get("resets_at") or data.get("reset_at")
         if isinstance(reset, (int, float)) and time.time() < reset < 10**10:
-            retry = reset - time.time()
+            retry = max(retry, reset - time.time())
         raise Failure("exhausted", retry)
     if status == "429" or code in {"rate_limit_error", "rate_limit_exceeded"}:
         raise Failure("cooldown", retry or 60)
@@ -70,14 +93,34 @@ def request(url, body=None, headers=None, timeout=120):
         raise Failure("interrupted") from None
 
 
-def local_models():
+def local_models(ports=None):
     models = []
-    for port in (11434, 1234, 8000):
+    if ports is None:
+        ports = []
+        # Read only the endpoint of existing loopback providers. Never copy keys.
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")
+        try:
+            cfg = json.loads((base/"opencode"/"opencode.json").read_text(encoding="utf-8-sig"))
+            for provider in cfg.get("providers",{}).values():
+                match = re.fullmatch(r"http://127\.0\.0\.1:(\d{1,5})/v1/?",
+                                     provider.get("settings",{}).get("baseURL",""))
+                if match:
+                    ports.append(int(match[1]))
+        except (AttributeError, TypeError, OSError, ValueError):
+            pass
+        ports.extend([11434,1234,8000])
+    for port in dict.fromkeys(ports):
+        if not 1 <= port <= 65535:
+            continue
         try:
             response = request(f"http://127.0.0.1:{port}/v1/models", timeout=0.5)
             for item in response["data"][:50]:
-                models.append({"model": str(item["id"])[:140], "port": port})
-        except (Failure, TypeError, KeyError):
+                name = item["id"]
+                if isinstance(item.get("status"),dict) and item["status"].get("value") not in ("loaded",None):
+                    continue
+                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}",name):
+                    models.append({"model":name,"port":port})
+        except (Failure, AttributeError, TypeError, KeyError):
             continue
     return models
 
@@ -88,6 +131,7 @@ def discover():
 
 def cli_path():
     exe = shutil.which("opencode")
+    paths = []
     if exe and Path(exe).suffix.lower() in (".bat", ".cmd"):
         # Prefer a sibling native binary for common Windows package installations.
         paths = [Path(exe).with_suffix(".exe")]
@@ -95,10 +139,23 @@ def cli_path():
             for name in ("opencode-windows-x64","opencode-windows-arm64"):
                 paths += [Path(exe).parent/"node_modules"/package/"node_modules"/name/"bin"/"opencode.exe",
                           Path(exe).parent/"node_modules"/name/"bin"/"opencode.exe"]
-        return next((str(p.resolve()) for p in paths if p.is_file()), None)
-    if exe:
+    elif exe:
         return str(Path(exe).resolve())
-    return None
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        desktop = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "ai.opencode.desktop"
+        paths.extend([desktop/"opencode-cli.exe", desktop/"resources"/"opencode-cli.exe"])
+    return next((str(p.resolve()) for p in paths if p.is_file()), None)
+
+
+@lru_cache(maxsize=4)
+def cli_major(exe):
+    with tempfile.TemporaryDirectory(prefix="shift-version-") as cwd:
+        version = subprocess.check_output([exe, "--version"], cwd=cwd, timeout=12,
+                                          env=cli_env()).decode(errors="replace")
+    match = re.search(r"(?i)\bv?([12])\.\d+\.\d+", version)
+    if not match:
+        raise Failure("check_cli")
+    return int(match[1])
 
 
 def free_models():
@@ -122,7 +179,39 @@ def parse_catalog(text):
 
 def cli_env():
     return {k:v for k,v in os.environ.items() if not k.upper().endswith(
-        ("_API_KEY", "_API_TOKEN", "_AUTH_TOKEN", "_BASE_URL")) and not k.startswith("AISHIFT_")}
+        ("_API_KEY", "_API_TOKEN", "_AUTH_TOKEN", "_BASE_URL", "_SECRET", "_PASSWORD",
+         "_ACCESS_TOKEN", "_SECRET_ACCESS_KEY")) and not k.upper().startswith("AISHIFT_")
+         and k.upper() not in {"GH_TOKEN","GITHUB_TOKEN","GITLAB_TOKEN","OPENAI_ORG_ID","AWS_SESSION_TOKEN"}}
+
+
+def worker_run(args, *, cwd, env):
+    """Stop OpenCode's own retry before letting the persistent scheduler take over."""
+    with subprocess.Popen(args,cwd=cwd,env=env,stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
+        timer = threading.Timer(240,proc.kill)
+        timer.daemon = True
+        timer.start()
+        output = bytearray()
+        try:
+            for line in proc.stdout:
+                if len(output)+len(line)>4_000_000:
+                    raise Failure("invalid_response")
+                output.extend(line)
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event,dict) and event.get("type") in ("retry","session.retry.scheduled"):
+                    payload = event.get("data") or event
+                    at = payload.get("nextRetryAt") or payload.get("at")
+                    seconds = max(0,at/1000-time.time()) if type(at) in (float,int) else 0
+                    check_error(payload.get("error"),retry=seconds)
+            return subprocess.CompletedProcess(args,proc.wait(),bytes(output))
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 def opencode(model, prompt):
@@ -134,12 +223,19 @@ def opencode(model, prompt):
     with tempfile.TemporaryDirectory(prefix="ai-shift-") as folder:
         Path(folder, "brief.txt").write_text(prompt, encoding="utf-8")
         try:
-            proc = subprocess.run([exe, "run", "--format", "json", "--agent", "plan",
+            flags = []
+            if cli_major(exe) == 2:
+                # The plan prompt alone does not remove tools. Limit this worker
+                # only, without changing the interactive project's permissions.
+                flags = ["--standalone", "--title", "AI Shift worker"]
+                config = {"model":model, "small_model":model, "warming":False, "share":"disabled",
+                          "permissions":[{"action":"*", "resource":"*", "effect":"deny"}]}
+                Path(folder, "opencode.json").write_text(json.dumps(config), encoding="utf-8")
+            proc = worker_run([exe, "run", *flags, "--format", "json", "--agent", "plan",
                 "--model", model, "--file", "brief.txt",
                 "Read brief.txt and answer the task as text only. Do not modify files or run commands."],
-                cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL, timeout=240, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+                cwd=folder, env=env)
+        except (OSError, subprocess.SubprocessError):
             raise Failure("interrupted") from None
     parts = []
     for raw in proc.stdout.splitlines():
@@ -151,7 +247,8 @@ def opencode(model, prompt):
             continue
         kind = event.get("type")
         if kind in ("error", "session.execution.failed", "session.step.failed"):
-            check_error(event.get("error") or event.get("properties", {}).get("error", {}))
+            payload = event.get("data") or event.get("properties") or {}
+            check_error(event.get("error") or (payload.get("error") if isinstance(payload,dict) else {}))
         if kind in ("text", "session.text.ended"):
             part = event.get("part") or event.get("properties") or event
             if isinstance(part.get("text"), str):

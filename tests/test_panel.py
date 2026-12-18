@@ -65,7 +65,8 @@ class PanelTest(unittest.TestCase):
         self.e.call=fake
         self.assertEqual(self.run_mode("auto")["result"],"final")
         ordered=list(dict.fromkeys(calls))
-        self.assertEqual(ordered,["subscription","free","openai","claude","gemini","local"])
+        self.assertEqual(ordered,["subscription","free","local"])
+        self.assertFalse(any(kind in providers.API_KEYS for kind in calls))
 
     def test_direct_mode_stays_in_scope(self):
         self.e.call=lambda r,p:providers.check_error({"code":"usage_limit_reached"})
@@ -140,7 +141,8 @@ class PanelTest(unittest.TestCase):
         self.call("resume_task",id=key)
         self.assertEqual(self.call("cancel_task",id=key)["states"],["cancelled"]*3)
 
-    def test_gemini_web_files(self):
+    @patch("aishift.safety.approve",return_value=True)
+    def test_gemini_web_files(self, approval):
         self.server.bridge=self.home
         web=self.call("web_task",prompt="web")
         self.assertIn(web["packet"],(self.home/web["written"]).read_text(encoding="utf-8"))
@@ -154,7 +156,8 @@ class PanelTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("web_import",text=json.dumps(dict(data,result="conflict")))
 
-    def test_drive_export(self):
+    @patch("aishift.safety.approve",return_value=True)
+    def test_drive_export(self, approval):
         self.server.bridge=self.home
         job=self.call("web_task",prompt="web")
         data=json.loads(job["packet"].splitlines()[1])

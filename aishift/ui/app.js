@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const secret = document.querySelector('meta[name=shift]').content;
 const names = {running:'실행 중', queued:'순서 대기', review:'확인 필요', waiting:'재시도 대기',
   external:'웹 결과 대기', done:'완료', paused:'일시정지', cancelled:'취소'};
-const issues = {auth:'인증 확인',missing_cli:'OpenCode 실행 파일 확인',check_cli:'CLI 응답 확인',
+const issues = {auth:'인증 확인',denied:'권한 거부 · 작업 확인 필요',missing_cli:'OpenCode 실행 파일 확인',check_cli:'CLI 응답 확인',
   check_routes:'연결 확인 필요',connection:'통신 오류',provider_error:'모델 오류',
   interrupted:'실행 중 중단',exhausted:'한도 소진',cooldown:'일시 제한',quota_wait:'재시도 대기',
   catalog_changed:'무료 목록이 변경됨',invalid_response:'응답 형식 오류',expired:'유효기간 만료'};

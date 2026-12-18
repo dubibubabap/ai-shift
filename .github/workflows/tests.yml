@@ -1,0 +1,39 @@
+name: AI Shift tests and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -X utf8 -m unittest discover -s tests -v
+      - run: node --check aishift/ui/app.js
+  release:
+    needs: tests
+    if: github.event_name == 'push' && github.repository == 'annq1234-jpg/ai-shift' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release AI Shift v2.2.0:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v2.2.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'AI Shift v2.2.0' --notes 'Windows 실행 호환성, 로컬 전용 모드, 단일 역할 요청, 비용·전송·연결 진단, 프로젝트별 저장과 한도 인계 개선. 사용 전 README와 VERIFY.md를 확인하세요. 직접 API의 자동 사용은 기본 차단됩니다.'

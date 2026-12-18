@@ -52,6 +52,11 @@ def validate(routes):
             if not time.time() < expiry < 10**10 or raw.get("confirmed") is not True:
                 raise ValueError("무료 전용 경로와 유효기간을 확인하세요.")
             route.update(expiry=expiry, confirmed=True)
+        if kind == "subscription" and model.startswith("google-ai-plan/"):
+            group = "google-ai-plan"
+        elif kind in ai.API_KEYS:
+            # One direct credential per provider. Never rotate models to reuse its balance.
+            group = "direct"
         route["group"] = kind + ":" + (group or (model if kind=="subscription" else model.split("/")[0]))
         ident = (kind,model,route.get("port"))
         if ident in seen:
@@ -85,6 +90,11 @@ class Engine:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS records (id text primary key, payload text)")
         self.jobs, self.limits, self.active = {}, {}, set()
+        # One key per API provider in this process. Do not race two roles
+        # against the same credit account. This is not a billing guarantee.
+        self.active_api = set()
+        self.active_groups = set()
+        self.approve_api = None
         self.closing = False
         for key, raw in self.db.execute("SELECT id,payload FROM records").fetchall():
             if key == "_limits":
@@ -167,7 +177,10 @@ class Engine:
                     step.update(state="queued",wake=0,reason="")
             if job["external"] and action=="cancel" and job["steps"][0]["state"]=="external":
                 job["steps"][0]["state"]="cancelled"
-            self.save(job, {"pause":"일시정지","cancel":"취소","resume":"재개","recheck":"한도 재확인 요청"}[action])
+            note = {"pause":"일시정지","cancel":"취소","resume":"재개","recheck":"한도 재확인 요청"}[action]
+            if action in ("pause","cancel") and (job["external"] or any(k[0]==key for k in self.active)):
+                note += " · 이미 전달한 요청과 동기화 파일은 별도 확인"
+            self.save(job, note)
 
     def packet(self, key):
         job = self.read(key)
@@ -211,7 +224,9 @@ class Engine:
         credits = sorted((r for r in routes if r["kind"] in ai.API_KEYS
                           and r["expiry"]>now), key=lambda r:r["expiry"])
         local = [r for r in routes if r["kind"]=="local"]
-        first = [rotate(primary),rotate(free)] if job.get("panel_mode")=="auto" else [rotate(free),rotate(primary)]
+        if job.get("panel_mode") in ("auto","fast","safe") or (self.scope=="dashboard" and (primary or free or local)):
+            credits = []
+        first = [rotate(primary),rotate(free)] if self.scope=="dashboard" or job.get("panel_mode") in ("auto","fast") else [rotate(free),rotate(primary)]
         for tier in (*first,credits,rotate(local)):
             blocked = []
             for route in tier:
@@ -243,8 +258,15 @@ class Engine:
                                     reason="quota_wait" if route else "check_routes")
                         self.save(job,step["role"]+" · 재개 시각 또는 연결 확인 대기")
                         continue
+                    if route["group"] in self.active_groups and route["kind"] == "subscription":
+                        continue
+                    if route["kind"] in ai.API_KEYS:
+                        if route["kind"] in self.active_api:
+                            continue
+                        self.active_api.add(route["kind"])
                     step.update(state="running",wake=0,model=route["model"],attempt=step["attempt"]+1,reason="")
                     self.active.add(token)
+                    self.active_groups.add(route["group"])
                     self.save(job,step["role"]+" → "+route["model"])
                     prompt = ("You are a text-only assistant. No file edits, tools or external actions. "
                               "Respond in the user's language.\n역할: "+step["role"]+"\n요청: "+job["prompt"])
@@ -259,6 +281,12 @@ class Engine:
         job, failure = self.jobs[key], None
         step = job["steps"][idx]
         try:
+            if route["kind"] in ai.API_KEYS and self.approve_api:
+                if not self.approve_api(route,prompt):
+                    raise ai.Failure("denied")
+            with self.lock:
+                if self.closing or step["state"] != "running":
+                    raise ai.Failure("interrupted")
             result = ai.demo(route,step["role"]) if job["demo"] else self.call(route,prompt)
             result = clean(result,180000)
         except ai.Failure as exc:
@@ -267,6 +295,8 @@ class Engine:
             failure = ai.Failure("invalid_response")
         with self.lock:
             self.active.remove(token)
+            self.active_api.discard(route["kind"])
+            self.active_groups.discard(route["group"])
             if step["state"]=="paused" and not failure:
                 step.update(state="done",result=result)
                 self.save(job,step["role"]+" · 일시정지 전 보낸 요청의 결과 저장")
@@ -285,6 +315,8 @@ class Engine:
                 old = self.limits.get(route["group"],{})
                 retry = old.get("retry",0)+1
                 delay = failure.delay
+                if reason=="cooldown" and retry>2:
+                    delay = max(delay, min(3600,60*2**min(retry-2,6)))
                 if reason in ("cooldown","exhausted") and not delay:
                     delay = min(3600,60*2**min(retry,6))
                 if reason=="connection":

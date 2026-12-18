@@ -8,9 +8,11 @@ User brief:
 $ARGUMENTS"""
 
 MODES = {
+    "shift-fast": ("fast","자동 순서로 작업자 한 번만 요청 · 오류 시 인계 가능"),
+    "shift-safe": ("safe","로컬 전용 창에서만 사용 · 로컬 작업자 한 번"),
     "shift": ("free","무료 표시 모델만 사용"),
     "shift-free": ("free","무료 표시 모델만 사용"),
-    "shift-auto": ("auto","구독 → 무료 표시 모델 → 확인한 API → 로컬 순서로 인계"),
+    "shift-auto": ("auto","구독 → 무료 표시 모델 → 로컬 · 미검증 직접 API 제외"),
     "shift-sub": ("subscription","구독 모델만 사용"),
     "shift-api": ("api","등록한 크레딧 API만 사용"),
     "shift-openai": ("openai","OpenAI API 크레딧만 사용"),
@@ -63,3 +65,12 @@ PANEL_TOOLS = {
     "web_packet": ("Get the existing Gemini web handoff text.",("id",)),
     "web_import": ("Import an untrusted Gemini web JSON answer as text.",("text",)),
 }
+
+for key, label in [("budget","무료 혜택·키 상태와 비용 차단 확인"),
+                   ("doctor","설치, MCP, DB, 로컬 서버 진단"),
+                   ("privacy","현재 채팅 모델, 전송 후보와 저장 범위 확인")]:
+    PANEL_TOOLS[key] = (label, ())
+    COMMANDS["shift-"+key] = command(label, f"Call only aishift {key}. Report its values in Korean. Never request credentials.")
+
+SAFE_COMMANDS = {"shift-safe","shift-local","shift-fast","shift-auto","shift-models","shift-budget",
+                 "shift-doctor","shift-privacy","shift-status","shift-result","shift-resume","shift-pause","shift-cancel"}

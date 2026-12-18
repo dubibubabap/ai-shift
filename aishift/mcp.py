@@ -36,7 +36,7 @@ def lookup(home, project, name, args):
         db.close()
 
 
-def answer(home, project, req, panel=False):
+def answer(home, project, req, panel=False, safe=False):
     response = {"jsonrpc":"2.0","id":req.get("id")}
     method, params = req.get("method"), req.get("params",{})
     if "id" not in req:
@@ -53,6 +53,8 @@ def answer(home, project, req, panel=False):
         if panel:
             from .commands import PANEL_TOOLS
             for name,(desc,args) in PANEL_TOOLS.items():
+                if safe and name.startswith("web_"):
+                    continue
                 schema = {"type":"object","properties":{},"additionalProperties":False}
                 if args:
                     schema.update(properties={arg:{"type":"string"} for arg in args},required=list(args))
@@ -75,10 +77,10 @@ def answer(home, project, req, panel=False):
     return {**response,"result":result}
 
 
-def serve(home, project, panel=False):
+def serve(home, project, panel=False, safe=False):
     for line in sys.stdin.buffer:
         try:
-            reply = answer(home,project,json.loads(line),panel)
+            reply = answer(home,project,json.loads(line),panel,safe)
         except (ValueError, TypeError, AttributeError, RecursionError):
             reply = {"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid request"}}
         if reply:

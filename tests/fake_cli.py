@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 if sys.argv[1]=="--version":
-    print("2.0.0")
+    print("opencode v2.6.4")
 elif sys.argv[1]=="models":
     print("opencode/a-free\nopencode/b-free\nopencode/paid")
 elif sys.argv[1]=="run":
@@ -18,9 +18,10 @@ elif sys.argv[1]=="run":
     else:
         print(json.dumps({"type":"text","part":{"text":"combined"}}))
 else:
-    assert sys.argv[1:] in (["--model","opencode/a-free"],["--model","team/sub"])
+    assert sys.argv[1:] == ["--standalone"]
     assert "AISHIFT_OPENAI_KEY" not in os.environ
     cfg=json.loads(Path("opencode.json").read_text())
+    assert cfg["model"] in ("opencode/a-free", "team/sub")
     cmd=cfg["mcp"]["servers"]["aishift"]["command"]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
         def rpc(method, **params):
