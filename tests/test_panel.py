@@ -26,7 +26,7 @@ class PanelTest(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home=Path(tmp.name)
+        self.home=Path(tmp.name).resolve()  # Windows TEMP may use the 8.3 alias.
         self.e=Engine(self.home,lambda r,p:r["kind"])
         self.addCleanup(self.e.db.close)
         self.keys=patch.dict(os.environ,{k:"fixture-only" for k in providers.API_KEYS.values()})
