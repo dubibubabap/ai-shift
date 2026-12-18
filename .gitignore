@@ -1,0 +1,23 @@
+# Private local configuration and generated data
+.env
+.env.*
+*.pem
+*.key
+*.log
+*.db
+*.sqlite*
+*.gdoc
+*client_secret*.json
+*credentials*.json
+*token*.json
+.opencode/
+.codex/
+.venv/
+__pycache__/
+node_modules/
+logs/
+backups/
+checkpoints/
+AI_HARNESS_CLOUD/
+.DS_Store
+Thumbs.db
