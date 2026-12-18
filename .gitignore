@@ -21,3 +21,7 @@ checkpoints/
 AI_HARNESS_CLOUD/
 .DS_Store
 Thumbs.db
+
+.ai-shift/
+panel-session.json
+server.lock
