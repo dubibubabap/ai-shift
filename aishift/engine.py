@@ -66,8 +66,18 @@ def new_step(role, start=0, final=False):
                 attempt=0, wake=0, reason="")
 
 
+def parse_document(raw):
+    doc = clean(raw,300000).strip("\ufeff\ue907 \r\n")
+    doc = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$","",doc)
+    data = json.loads(doc)
+    if not isinstance(data,dict):
+        raise ValueError("JSON 객체 하나를 입력하세요.")
+    return data
+
+
 class Engine:
-    def __init__(self, home, call=ai.complete):
+    def __init__(self, home, call=ai.complete, *, scope=None):
+        self.scope = scope
         self.home, self.call = Path(home), call
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -80,7 +90,10 @@ class Engine:
             if key == "_limits":
                 self.limits = json.loads(raw)
                 continue
-            job = self.jobs[key] = json.loads(raw)
+            job = json.loads(raw)
+            if self.scope and (self.scope=="panel") != (job["project"]=="OpenCode"):
+                continue
+            self.jobs[key] = job
             for step in job["steps"]:
                 if step["state"] == "running":
                     step.update(state="review",reason="interrupted")
@@ -95,12 +108,11 @@ class Engine:
                 [(k,json.dumps(v,ensure_ascii=False)) for k,v in
                  ((job["id"],job),("_limits",self.limits))])
 
-    def create(self, project, prompt, roles, routes, merge=True, demo=False, external=False):
+    def create(self, project, prompt, roles, routes, merge=True, demo=False, external=False, *, panel_mode=None):
         project = clean(project,80)
         prompt = clean(prompt,32000)
-        if project=="OpenCode" and not demo and (external or not isinstance(routes,list) or any(
-                not isinstance(r,dict) or r.get("kind")!="free" for r in routes)):
-            raise ValueError("OpenCode 프로젝트 이름은 무료 패널 전용입니다.")
+        if project=="OpenCode" and (not panel_mode or self.scope=="dashboard"):
+            raise ValueError("OpenCode 프로젝트는 패널 전용입니다.")
         if not isinstance(roles,list) or not 1 <= len(roles) <= 6:
             raise ValueError("역할을 1~6개 입력하세요.")
         roles = [clean(x,80) for x in roles]
@@ -117,7 +129,7 @@ class Engine:
             steps.append(new_step("종합",final=True))
         if external:
             steps[0]["state"] = "external"
-        job = dict(id=key,project=project,prompt=prompt,routes=routes,steps=steps,
+        job = dict(id=key,project=project,prompt=prompt,routes=routes,steps=steps,panel_mode=panel_mode,
                    demo=demo,external=external,log=[],rev=0,created=time.time(),
                    context_hash=hashlib.sha256(prompt.encode()).hexdigest())
         with self.lock:
@@ -169,9 +181,7 @@ class Engine:
                 + "\n\n작업 요청\n" + job["prompt"])
 
     def ingest(self, key, raw):
-        doc = clean(raw,300000).strip("\ufeff\ue907 \r\n")
-        doc = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$","",doc)
-        data = json.loads(doc)
+        data = parse_document(raw)
         with self.lock:
             job = self.jobs[key]
             if (not job["external"] or not isinstance(data,dict) or type(data.get("task_version")) is not int
@@ -201,7 +211,8 @@ class Engine:
         credits = sorted((r for r in routes if r["kind"] in ai.API_KEYS
                           and r["expiry"]>now), key=lambda r:r["expiry"])
         local = [r for r in routes if r["kind"]=="local"]
-        for tier in (rotate(free),rotate(primary),credits,rotate(local)):
+        first = [rotate(primary),rotate(free)] if job.get("panel_mode")=="auto" else [rotate(free),rotate(primary)]
+        for tier in (*first,credits,rotate(local)):
             blocked = []
             for route in tier:
                 meta = self.limits.get(route["group"])

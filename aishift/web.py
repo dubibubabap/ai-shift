@@ -69,6 +69,8 @@ class Handler(BaseHTTPRequestHandler):
                 headers.get("Origin", None if post else server.origin) != server.origin or
                 headers.get("Sec-Fetch-Site") == "cross-site"):
             return self.reply(403,{})
+        if hasattr(server,"panel_key") and url.path!="/panel":
+            return self.reply(404,{})
         assets = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
                   "/style.css":("style.css","text/css")}
         if not post and url.path in assets:
@@ -79,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers.get("X-Panel")==server.panel_key):
             from .panel import dispatch
             size = int(headers.get("Content-Length",0))
-            if not 0<size<=450000:
+            if not 0<size<=1500000:
                 raise ValueError
             req = json.loads(self.rfile.read(size))
             return self.reply(200,dispatch(server,req["name"],req["args"]))
@@ -93,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(params,dict):
                 raise TypeError
             if url.path == "/api/new":
-                if any(type(params.get(k,False)) is not bool for k in ("demo","external","merge")):
+                if "panel_mode" in params or any(type(params.get(k,False)) is not bool for k in ("demo","external","merge")):
                     raise TypeError
                 data = {"id":engine.create(**params)}
             elif url.path == "/api/control":
@@ -137,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def launch(home, port, open_browser):
     with lock_home(home):
-        engine = Engine(home)
+        engine = Engine(home,scope="dashboard")
         with Server(engine, port) as server:
             print("AI Shift", __version__, server.origin, "(Ctrl+C to stop)", flush=True)
             if open_browser:

@@ -1,4 +1,4 @@
-"""Read-only JSON-RPC over stdio. Scope each MCP process to a single project."""
+"""Project-scoped MCP over stdio. Panel actions require the local panel session."""
 import json
 import sqlite3
 import sys
@@ -22,7 +22,7 @@ def lookup(home, project, name, args):
     db = sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)
     try:
         if name=="list_tasks" and args=={}:
-            return [dict(id=j["id"],title=j["prompt"][:64],states=[s["state"] for s in j["steps"]])
+            return [dict(id=j["id"],title=j["prompt"][:64],mode=j.get("panel_mode"),states=[s["state"] for s in j["steps"]])
                     for (raw,) in db.execute("SELECT payload FROM records WHERE id!='_limits'")
                     if (j:=json.loads(raw))["project"]==project]
         if name=="get_task_result" and set(args)=={"id"}:
@@ -51,11 +51,11 @@ def answer(home, project, req, panel=False):
     elif method == "tools/list":
         result = {"tools":TOOLS.copy()}
         if panel:
-            from .panel import PANEL_TOOLS
-            for name,desc,arg in PANEL_TOOLS:
+            from .commands import PANEL_TOOLS
+            for name,(desc,args) in PANEL_TOOLS.items():
                 schema = {"type":"object","properties":{},"additionalProperties":False}
-                if arg:
-                    schema.update(properties={arg:{"type":"string"}},required=[arg])
+                if args:
+                    schema.update(properties={arg:{"type":"string"} for arg in args},required=list(args))
                 result["tools"].append({"name":name,"description":desc,"inputSchema":schema})
     elif method == "tools/call":
         try:
@@ -65,7 +65,9 @@ def answer(home, project, req, panel=False):
             else:
                 obj = lookup(home, project, params["name"],params.get("arguments",{}))
             result = {"content":[{"type":"text","text":json.dumps(obj,ensure_ascii=False)}]}
-        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        except ValueError as exc:
+            result = {"content":[{"type":"text","text":str(exc)[:240]}],"isError":True}
+        except (OSError, sqlite3.Error, TypeError, KeyError):
             result = {"content":[{"type":"text","text":"Check project, task ID and arguments."}],
                       "isError":True}
     else:

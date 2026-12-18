@@ -25,3 +25,5 @@ Thumbs.db
 .ai-shift/
 panel-session.json
 server.lock
+panel-profile.json*
+AI_SHIFT_WEB/

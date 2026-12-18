@@ -70,7 +70,7 @@ def request(url, body=None, headers=None, timeout=120):
         raise Failure("interrupted") from None
 
 
-def discover():
+def local_models():
     models = []
     for port in (11434, 1234, 8000):
         try:
@@ -79,7 +79,11 @@ def discover():
                 models.append({"model": str(item["id"])[:140], "port": port})
         except (Failure, TypeError, KeyError):
             continue
-    return {"cli": bool(cli_path()), "local": models, "free": free_models()}
+    return models
+
+
+def discover():
+    return {"cli": bool(cli_path()), "local": local_models(), "free": free_models()}
 
 
 def cli_path():
