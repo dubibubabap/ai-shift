@@ -11,6 +11,8 @@ from pathlib import Path
 
 from . import providers as ai
 
+API_HOLDS = {"limit":"월 지출 한도 도달", "paid":"유료 잔액 전환 가능", "unknown":"추가 과금 차단 미확인"}
+
 
 def clean(value, limit, optional=False):
     if not isinstance(value, str) or len(value) > limit or (not optional and not value.strip()):
@@ -52,6 +54,15 @@ def validate(routes, *, maximum=12):
             if not time.time() < expiry < 10**10 or raw.get("confirmed") is not True:
                 raise ValueError("무료 전용 경로와 유효기간을 확인하세요.")
             route.update(expiry=expiry, confirmed=True)
+            if "promo_until" in raw:
+                until=raw["promo_until"]
+                if type(until) not in (float,int) or not expiry <= until < 10**10:
+                    raise ValueError("사용 종료 시각은 프로모션 만료 시각보다 늦을 수 없습니다.")
+                route["promo_until"]=until
+            if "hold" in raw:
+                if not isinstance(raw["hold"],str) or raw["hold"] not in API_HOLDS:
+                    raise ValueError("API 보류 사유를 확인하세요.")
+                route["hold"]=raw["hold"]
         if kind == "subscription" and model.startswith("google-ai-plan/"):
             group = "google-ai-plan"
         elif kind in ai.API_KEYS:
@@ -228,8 +239,8 @@ class Engine:
         def rotate(tier):
             shift = step["start"] % len(tier) if tier else 0
             return tier[shift:]+tier[:shift]
-        credits = sorted((r for r in routes if r["kind"] in ai.API_KEYS
-                          and r["expiry"]>now), key=lambda r:r["expiry"])
+        credits = sorted((r for r in routes if r["kind"] in ai.API_KEYS and "hold" not in r
+                          and r["expiry"]>now and r.get("promo_until",1e11)>now), key=lambda r:r["expiry"])
         local = [r for r in routes if r["kind"]=="local"]
         mode = job.get("panel_mode")
         if ((self.scope!="desktop" and str(mode).startswith("desktop-"))
@@ -237,7 +248,13 @@ class Engine:
                 or (self.scope=="dashboard" and (primary or free or local))):
             credits = []
         first = [rotate(primary),rotate(free)] if self.scope in ("dashboard","desktop") or job.get("panel_mode") in ("auto","fast") else [rotate(free),rotate(primary)]
-        for tier in (*first,credits,rotate(local)):
+        # Only explicitly classified desktop promotions precede subscriptions.
+        # A short session deadline on an ordinary free tier is not a promotion.
+        promos=[]
+        if self.scope=="desktop":
+            promos=sorted((r for r in credits if "promo_until" in r),key=lambda r:r["promo_until"])
+            credits=[r for r in credits if "promo_until" not in r]
+        for tier in (promos,*first,credits,rotate(local)):
             blocked = []
             for route in tier:
                 meta = self.limit(route,now)

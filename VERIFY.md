@@ -1,3 +1,8 @@
+# v2.3.1 검증 기록
+
+- Windows에서 모의 공급자로 프로모션의 만료 순서와 구독 인계, 일반 무료 API 순서 유지, 사용 종료와 보류, 재시작 시 재승인, 권한 거부 시 중단을 검증했습니다.
+- `python -X utf8 -m unittest discover -s tests -p test_promotion.py -v`로 새 검사를 재현합니다. 이 검사는 클라우드 잔액이나 계정별 청구 여부를 검증하지 않습니다.
+
 # v2.3.0 검증 기록
 
 - Windows x64, Python 3.13, OpenCode Desktop 2.6.4, Node.js 26, OmniRoute 3.8.55 환경에서 데스크톱 시작과 재실행, 모델 선택, 채팅 응답, 설정 호출, SQLite 기록 검사를 수행했습니다.

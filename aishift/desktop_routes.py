@@ -8,12 +8,13 @@ import tempfile
 import time
 
 from . import profiles, providers, omni
-from .engine import Engine, validate as normalize, clean
+from .engine import API_HOLDS, Engine, validate as normalize, clean
 
 LABELS={"subscription":"구독","free":"무료 모델","openai":"OpenAI API",
         "claude":"Claude API","gemini":"Gemini API","local":"로컬"}
 PLANS=("google-ai-plan","openai","github-copilot","opencode-go","anthropic")
 ALL=tuple(LABELS)
+ORDER="승인한 프로모션(만료순) → 구독 → 무료 모델 → 일반 무료 API → 로컬"
 MODES={"next":ALL,"check":ALL,"auto":ALL, "fast":ALL, "safe":("local",), "api":tuple(providers.API_KEYS),
        **{k:(k,) for k in ALL}}
 
@@ -72,15 +73,17 @@ class Grant:
     """Out-of-band verification, tied to one provider, model, expiry and key."""
     def __init__(self,route,key,count,verified):
         self.route=validate(checked([route]))[0]
-        if (self.route["kind"] not in providers.API_KEYS or verified is not True or
+        if (self.route["kind"] not in providers.API_KEYS or "hold" in self.route or verified is not True or
             type(count) is not int or not 1<=count<=100 or not isinstance(key,str) or
             not re.fullmatch(r"[!-~]{1,1024}",key)):
             raise ValueError("무료 전용 차단, 키 및 이번 실행의 허용 횟수를 확인하세요.")
         self.key=key
         self.left=count
+        self.exhausted=False
 
     def permits(self,r):
-        return self.route==r and self.left>0 and self.route["expiry"]>time.time()
+        return (self.route==r and not self.exhausted and self.left>0 and
+                "hold" not in r and self.route["expiry"]>time.time())
 
 
 class DesktopEngine(Engine):
@@ -179,7 +182,15 @@ class Desktop:
                 kwargs["api_key"]=grant.key
         if self.router and omni.eligible(route):
             return self.router.call(route,text)
-        return (self.transport or providers.complete)(route,text,**kwargs)
+        try:
+            return (self.transport or providers.complete)(route,text,**kwargs)
+        except providers.Failure as exc:
+            if kind in providers.API_KEYS and "promo_until" in route and exc.reason=="exhausted":
+                # An expired cooldown is not evidence of a new grant.
+                with self.engine.lock:
+                    grant.exhausted=True
+                    grant.key=""
+            raise
 
     def submit(self,mode,prompt):
         if mode=="next" and not self.allow_notes:
@@ -244,21 +255,35 @@ class Desktop:
             if what=="doctor":
                 ok=self.engine.db.execute("PRAGMA quick_check(1)").fetchone()[0]=="ok"
                 return f"AI Shift 데스크톱 · {self.gateway_note} · 기록 검사 {'정상' if ok else '확인 필요'} · 연결 {len(self.routes)}개"
-            lines=[self.gateway_note,"구독 → 무료 모델 → 승인한 무료 API → 로컬"]
+            lines=[self.gateway_note,ORDER]
             if what=="privacy":
                 lines.append("선택한 작업자에게 이번 요청 텍스트를 전달합니다. 대화 및 작업 기록은 PC에 저장됩니다.")
             if what=="budget":
                 lines.append("실시간 무료·유료 잔액 확인 불가. 횟수는 비용 상한이 아닙니다.")
-            for r in self.authorized:
+            def display_order(r):
+                if "promo_until" in r:return (0,r["promo_until"])
+                if r["kind"] in providers.API_KEYS:return (3,r["expiry"])
+                return ({"subscription":1,"free":2,"local":4}[r["kind"]],0)
+            for r in sorted(self.authorized,key=display_order):
                 state="허용"
                 reset=self.priorities.get(r["model"].partition("/")[0],0)
                 if reset>time.time():state+=" · 초기화 "+time.strftime("%m-%d %H:%M",time.localtime(reset))
                 if r["kind"] in providers.API_KEYS:
                     until=time.strftime("%Y-%m-%d %H:%M",time.localtime(r["expiry"]))
-                    g=next((g for g in self.grants if g.permits(r)),None)
-                    state=("만료" if r["expiry"]<=time.time() else f"{g.left}회 남음" if g else "조회 전용")+" · "+until
+                    g=next((g for g in self.grants if g.route==r),None)
+                    if r["expiry"]<=time.time():state="사용 종료"
+                    elif "hold" in r:state="조회 전용 · "+API_HOLDS[r["hold"]]
+                    elif g and g.exhausted:state="소진 · 재승인 필요"
+                    elif g and not g.left:state="횟수 소진 · 재승인 필요"
+                    elif g and g.permits(r):state=f"{g.left}회 남음"
+                    else:state="조회 전용"
+                    if "promo_until" in r:
+                        end=time.strftime("%Y-%m-%d %H:%M",time.localtime(r["promo_until"]))
+                        state="프로모션 · "+state+" · 만료 "+end
+                    if r.get("promo_until")!=r["expiry"]:state+=" · 사용 종료 "+until
                 meta=self.engine.limit(r,time.time())
-                if meta and (not meta["until"] or meta["until"]>time.time()):
+                if meta and (not meta["until"] or meta["until"]>time.time()) and (
+                        r["kind"] not in providers.API_KEYS or self.allowed(r)):
                     state+=" · "+{"auth":"로그인 필요","exhausted":"한도 소진","cooldown":"일시 대기",
                                   "catalog_changed":"목록 재확인"}.get(meta["reason"],meta["reason"])
                     if meta["until"]:

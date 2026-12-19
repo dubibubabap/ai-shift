@@ -11,7 +11,10 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from . import providers, omni
-from .desktop_routes import Grant, LABELS, checked, discover
+from .desktop_routes import Grant, LABELS, ORDER, checked, discover
+from .engine import API_HOLDS
+
+HOLD_OPTIONS={"":"보류 없음",**API_HOLDS}
 
 BENEFITS={
     "openai":"https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions",
@@ -41,17 +44,24 @@ def selection(sub,free,local):
     return checked(routes)
 
 
-def build(form):
+def build(form,*,promotion="",hold=""):
     kind,model,date,key,count,eligible,blocked=form
     if kind not in BENEFITS:
         raise ValueError("제공자를 선택하세요.")
     try:
-        expiry=datetime.strptime(date.strip(),"%Y-%m-%d %H:%M").timestamp()
+        fmt="%Y-%m-%d %H:%M"
+        expiry=datetime.strptime(date.strip() or promotion.strip(),fmt).timestamp()
+        meta={}
+        if promotion.strip():
+            meta["promo_until"]=datetime.strptime(promotion.strip(),fmt).timestamp()
     except (ValueError,OverflowError,OSError):
         raise ValueError("미래 종료 시각을 연-월-일 시:분 형식으로 입력하세요.") from None
-    route=checked([dict(kind=kind,model=model.strip(),expiry=expiry,confirmed=True)])[0]
+    if hold:meta["hold"]=hold
+    route=checked([dict(kind=kind,model=model.strip(),expiry=expiry,confirmed=True,**meta)])[0]
     if not (key or eligible or blocked):
         return route,None
+    if hold:
+        raise ValueError("보류 중에는 키와 확인란을 비워 두세요. 과금 차단과 사용 가능 여부를 먼저 확인하세요.")
     if not key or not count.isdecimal() or not (eligible and blocked):
         raise ValueError("조회 전용은 키와 두 확인란을 비워 두세요. 사용하려면 키, 횟수와 두 확인이 필요합니다.")
     return route,Grant(route,key,int(count),eligible and blocked)
@@ -71,6 +81,8 @@ class Settings:
         self.reset_times={}
         self.installing=False
         self.forms={}
+        self.promotion={}
+        self.holds={}
         self.active_notes={}
         self.locals=[]
         self.groups={}
@@ -89,7 +101,7 @@ class Settings:
         header.pack(fill="x")
         tk.Label(header,text="AI Shift    /    자동 전환",bg="#122b4b",fg="white",
                  font=("맑은 고딕",16,"bold")).pack(anchor="w")
-        tk.Label(header,text="1  구독    →    2  무료 모델    →    3  무료 API 크레딧    →    4  로컬",
+        tk.Label(header,text=ORDER,
                  bg="#122b4b",fg="#b7dbff",font=("맑은 고딕",10)).pack(anchor="w",pady=(4,0))
         tabs=ttk.Notebook(root)
         tabs.pack(fill="both",expand=True,padx=16,pady=(14,8))
@@ -257,22 +269,32 @@ class Settings:
         ttk.Button(page,text="공식 혜택 확인",command=lambda:webbrowser.open(url)).grid(row=0,column=2,sticky="e")
         fields=[tk.StringVar() for _ in range(4)]+[tk.BooleanVar(),tk.BooleanVar()]
         self.forms[kind]=fields
+        self.promotion[kind]=tk.StringVar()
+        self.holds[kind]=tk.StringVar(value=HOLD_OPTIONS[""])
         for i,(title,hint) in enumerate([("모델 ID","공급자 API의 모델명"),("사용 종료 시각","YYYY-MM-DD HH:MM · PC 시간"),
                        ("이번 실행용 API 키","저장하지 않음"),("허용 횟수","1~100회 · 실패한 호출도 포함")]):
             ttk.Label(page,text=title).grid(row=i+1,column=0,sticky="w",pady=5)
             ttk.Entry(page,textvariable=fields[i],width=34,show="*" if i==2 else "").grid(row=i+1,column=1,padx=12)
             ttk.Label(page,text=hint).grid(row=i+1,column=2,sticky="w")
+        ttk.Label(page,text="프로모션 만료").grid(row=5,column=0,sticky="w",pady=3)
+        ttk.Entry(page,textvariable=self.promotion[kind],width=34).grid(row=5,column=1,padx=12)
+        ttk.Label(page,text="만료순 우선 · 무료 등급은 빈칸").grid(row=5,column=2,sticky="w")
+        ttk.Label(page,text="보류 사유").grid(row=6,column=0,sticky="w",pady=3)
+        ttk.Combobox(page,textvariable=self.holds[kind],values=list(HOLD_OPTIONS.values()),
+                     width=32,state="readonly").grid(row=6,column=1,padx=12)
+        ttk.Label(page,text="보류 시 키 없이 조회만 가능").grid(row=6,column=2,sticky="w")
         for i,title in enumerate(["해당 키의 조직·프로젝트에서 이 모델의 무료 등급 또는 지급된 유효 크레딧을 확인했습니다.",
             "공급자가 구매 잔액·후불·자동 충전·초과 과금을 차단하며 무료분 소진 시 요청을 거절합니다."]):
-            ttk.Checkbutton(page,text=title,variable=fields[i+4]).grid(row=i+5,column=0,columnspan=3,sticky="w",pady=3)
+            ttk.Checkbutton(page,text=title,variable=fields[i+4]).grid(row=i+7,column=0,columnspan=3,sticky="w",pady=3)
         ttk.Label(page,text="실시간 잔액과 과금 차단은 앱에서 확인할 수 없습니다. 불확실하면 키와 확인란을 비워 두세요.\n"
-                 "모델과 시각만 저장하면 조회 전용입니다. 횟수 제한은 요금 보장이 아닙니다.\n"
-                 "키 없이 다시 적용하면 기존 키의 허용이 해제됩니다. API 사용 시마다 잔액을 확인하세요.").grid(row=7,column=0,columnspan=3,sticky="w",pady=6)
+                 "키 없이 적용하면 기존 키의 허용이 해제됩니다. 횟수 제한은 요금 보장이 아닙니다.").grid(row=9,column=0,columnspan=3,sticky="w",pady=5)
         self.active_notes[kind]=tk.StringVar()
-        ttk.Label(page,textvariable=self.active_notes[kind]).grid(row=8,column=1,columnspan=2,sticky="w",padx=8)
-        ttk.Button(page,text="이 연결 지우기",command=lambda:self.reset_form(kind)).grid(row=8,column=0,sticky="w")
+        ttk.Label(page,textvariable=self.active_notes[kind]).grid(row=10,column=1,columnspan=2,sticky="w",padx=8)
+        ttk.Button(page,text="이 연결 지우기",command=lambda:self.reset_form(kind)).grid(row=10,column=0,sticky="w")
 
     def reset_form(self,kind):
+        self.promotion[kind].set("")
+        self.holds[kind].set(HOLD_OPTIONS[""])
         for v,value in zip(self.forms[kind],["","","","1",False,False]):v.set(value)
 
     def update_report(self):
@@ -320,6 +342,9 @@ class Settings:
                 if r["kind"]==kind:
                     fields[0].set(r["model"])
                     fields[1].set(time.strftime("%Y-%m-%d %H:%M",time.localtime(r["expiry"])))
+                    self.holds[kind].set(HOLD_OPTIONS[r.get("hold","")])
+                    if "promo_until" in r:
+                        self.promotion[kind].set(time.strftime("%Y-%m-%d %H:%M",time.localtime(r["promo_until"])))
         self.update_report()
         self.refresh()
 
@@ -358,8 +383,10 @@ class Settings:
             grants=[]
             for k,fields in self.forms.items():
                 model,date,key,count,eligible,blocked=[v.get() for v in fields]
-                if not any((model,date,key,eligible,blocked)):continue
-                route,g=build((k,model,date,key,count,eligible,blocked))
+                promo=self.promotion[k].get()
+                hold=next(code for code,title in HOLD_OPTIONS.items() if title==self.holds[k].get())
+                if not any((model,date,key,eligible,blocked,promo,hold)):continue
+                route,g=build((k,model,date,key,count,eligible,blocked),promotion=promo,hold=hold)
                 routes.append(route)
                 if g:grants.append(g)
             if self.d.grants and not messagebox.askokcancel("API 허용 갱신",

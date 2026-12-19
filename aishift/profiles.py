@@ -47,6 +47,8 @@ def checked(routes, *, maximum=12):
         if not isinstance(model, str) or re.search(r"(^|/)(sk-|AIza|ghp_|ya29\.|Bearer )", model):
             raise ValueError("모델 이름만 입력하세요. 키를 입력하면 안 됩니다.")
         item = {k:route[k] for k in ("kind","model","confirmed","expiry","port") if k in route}
+        if item["kind"] in providers.API_KEYS:
+            item.update({k:route[k] for k in ("promo_until","hold") if k in route})
         if item["kind"]=="subscription" and route.get("group"):
             if not re.fullmatch(r"[\w.-]{1,64}",route["group"]):
                 raise ValueError("공유 한도 이름을 확인하세요.")

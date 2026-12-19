@@ -15,7 +15,7 @@ DESCRIPTIONS={
     "web":"Gemini 웹용 작업 만들기", "packet":"작업 ID · Gemini 전달문 다시 보기",
     "import":"Gemini 웹 결과 JSON 가져오기",
     "settings":"연결 설정 창 열기", "models":"활성 연결과 상태", "budget":"무료 API 허용 횟수와 만료 시각",
-    "auto":"구독 → 무료 → 승인된 무료 API → 로컬", "fast":"한 번 요청하고 한도 소진 시 인계",
+    "auto":"승인한 프로모션 → 구독 → 무료 모델 → 일반 무료 API → 로컬", "fast":"한 번 요청하고 한도 소진 시 인계",
     "sub":"구독만", "free":"무료 모델만", "api":"승인된 무료 API만", "safe":"이 요청은 로컬에서만 처리",
     "openai":"OpenAI 무료 API만","claude":"Claude 무료 API만","gemini":"Gemini 무료 API만",
     "local":"로컬만","status":"작업 ID 목록","result":"저장된 결과","pause":"작업 일시정지",

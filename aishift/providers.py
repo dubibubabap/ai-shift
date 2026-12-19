@@ -61,6 +61,14 @@ def check_error(data, status=0, retry=0):
     if kind == "provider.quota" and status == "429" and code in ("provider.quota","monthly_quota_exceeded"):
         raise Failure("exhausted", retry)
     message = str(data.get("message", "")).lower()
+    # Claude's tier cap is a structured 429. Its organization and workspace
+    # spend limits are 400s. Do not promote arbitrary rate errors to exhaustion.
+    details=data.get("details")
+    if ((status=="429" and kind=="rate_limit_error" and isinstance(details,dict)
+         and details.get("error_code")=="enforced_spend_limit_reached")
+        or (status=="400" and kind=="invalid_request_error" and re.match(
+            r"^you have reached your specified (?:workspace )?api usage limits\b",message))):
+        raise Failure("exhausted")
     if code in {"insufficient_quota", "credit_balance_exhausted", "usage_limit_reached",
                 "quota_exhausted", "subscription_limit_reached"} or re.search(
             r"you.ve hit your usage limit|subscription quota exhausted|weekly limit reached|"
@@ -280,7 +288,9 @@ def complete(route, prompt, *, api_key=None):
         url = f"http://127.0.0.1:{route['port']}/v1/chat/completions"
         headers = {}
     else:
-        if not route.get("confirmed") or route["expiry"] <= time.time():
+        if "hold" in route:
+            raise Failure("denied")
+        if not route.get("confirmed") or min(route["expiry"],route.get("promo_until",1e11)) <= time.time():
             raise Failure("expired")
         key = api_key if api_key is not None else os.environ.get(API_KEYS[kind])
         if not key:
