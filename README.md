@@ -1,10 +1,24 @@
-# AI Shift · v2.2.0
+# AI Shift · v2.3.0
 
 **OpenCode 채팅창 하나에서 구독 모델, 무료 모델, API 크레딧, Gemini 웹, 로컬 AI에 일을 맡기고 결과를 확인합니다.** 대시보드를 열 필요가 없습니다.
 
-[소스 ZIP](https://github.com/annq1234-jpg/ai-shift/archive/refs/tags/v2.2.0.zip) · [검증 기록](VERIFY.md) · [변경 기록](CHANGELOG.md)
+[소스 ZIP](https://github.com/annq1234-jpg/ai-shift/archive/refs/tags/v2.3.0.zip) · [검증 기록](VERIFY.md) · [변경 기록](CHANGELOG.md)
 
-## 먼저 실행 모드를 고르세요
+## Windows 데스크톱으로 시작하기
+
+[데스크톱 사용법](DESKTOP.md) · [릴리스](https://github.com/annq1234-jpg/ai-shift/releases/tag/v2.3.0)
+
+1. OpenCode Desktop 2.x와 Python 3.10 이상을 설치하고 **Install-Desktop.cmd**를 실행합니다.
+2. **AI 연결 설정**에서 모델을 선택합니다. 추가 엔진은 **활성 상태 → OmniRoute 설치**에서 연결할 수 있습니다.
+3. **AI 작업 시작**에서 **AI Shift** 프로젝트와 **AI Shift Auto** 모델을 선택하세요. 그냥 질문하면 구독 → 무료 표시 모델 → 이번 실행에 허용한 무료 API → 로컬 순서로 작업을 인계합니다. 설정은 `/shift-settings`로 엽니다.
+
+프로젝트 메모와 Git 변경 목록을 검토한 뒤 `/shift-next`로 이어서 작업하고, `/shift-check`로 두 모델을 비교할 수 있습니다. 데스크톱의 직접 API는 공급자 측 무료 전용 차단을 직접 확인하고 허용한 경우에만 자동 전환에 포함됩니다. 실시간 잔액은 확인할 수 없습니다. [설정, 데이터 전송 범위와 비용 주의사항](DESKTOP.md)을 먼저 읽어 주세요.
+
+---
+
+## 터미널용 실행 모드
+
+아래 설명은 기존 터미널·MCP 모드에 적용됩니다. 터미널에서는 직접 API 자동 전환을 계속 차단합니다.
 
 | 원하는 작업 | Windows | macOS · Linux |
 | --- | --- | --- |

@@ -1,3 +1,11 @@
+# v2.3.0 검증 기록
+
+- Windows x64, Python 3.13, OpenCode Desktop 2.6.4, Node.js 26, OmniRoute 3.8.55 환경에서 데스크톱 시작과 재실행, 모델 선택, 채팅 응답, 설정 호출, SQLite 기록 검사를 수행했습니다.
+- 실제 구독 로그인 만료 응답과 무료 모델 공용 한도 응답을 확인했습니다. 대기 시각을 유지한 상태에서 일반 채팅이 구독 인증 실패 후 로컬로 인계되었고 계산 결과가 저장되었습니다. 구독 및 무료 모델의 정상 생성은 확인하지 못했습니다.
+- 실제 OmniRoute와 모의 OpenCode 작업자, 실제 로컬 모델을 연결해 인증 오류와 한도 상태를 보존하는지 확인했습니다. 직접 API 과금, 무료 잔액 및 Gemini 클라우드 예약 실행은 시험하지 않았습니다.
+- 재현하려면 `python -X utf8 -m unittest discover -s tests -v`와 `node --check aishift/ui/app.js`를 실행하세요. 데스크톱 테스트는 모의 공급자 응답과 임시 저장소를 사용하며 실제 인증을 요구하지 않습니다.
+- 새 설치에서는 [데스크톱 사용법](DESKTOP.md) 순서로 시작한 후 `/shift-doctor`, `/shift-models`, `/shift-safe 7+8`과 `/shift-status`를 확인합니다.
+
 # v2.2.0 검증 기록
 
 ## 개발 PC에서 확인한 내용

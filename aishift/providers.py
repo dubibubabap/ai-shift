@@ -52,6 +52,10 @@ def check_error(data, status=0, retry=0):
             data = {**data, **{k:details[k] for k in ("code","reset_at","resets_at") if k in details}}
     code = str(data.get("code") or data.get("type") or data.get("name") or "").lower()
     kind = str(data.get("type", "")).lower()
+    if kind == "provider.auth":
+        raise Failure("auth")
+    if kind == "provider.free-limit" and status=="429":
+        raise Failure("free_limit",retry or 60)
     if kind == "provider.rate-limit":
         raise Failure("cooldown", retry or 60)
     if kind == "provider.quota" and status == "429" and code in ("provider.quota","monthly_quota_exceeded"):
@@ -151,7 +155,7 @@ def cli_path():
 def cli_major(exe):
     with tempfile.TemporaryDirectory(prefix="shift-version-") as cwd:
         version = subprocess.check_output([exe, "--version"], cwd=cwd, timeout=12,
-                                          env=cli_env()).decode(errors="replace")
+                                          env=cli_env(), **hidden()).decode(errors="replace")
     match = re.search(r"(?i)\bv?([12])\.\d+\.\d+", version)
     if not match:
         raise Failure("check_cli")
@@ -165,7 +169,7 @@ def free_models():
     try:
         with tempfile.TemporaryDirectory(prefix="shift-catalog-") as folder:
             result = subprocess.run([exe,"models"],cwd=folder,env=cli_env(),capture_output=True,
-                                    stdin=subprocess.DEVNULL,timeout=30,check=True)
+                                    stdin=subprocess.DEVNULL,timeout=30,check=True,**hidden())
         return parse_catalog(result.stdout.decode(errors="replace"))
     except (OSError, subprocess.SubprocessError):
         return []
@@ -184,10 +188,14 @@ def cli_env():
          and k.upper() not in {"GH_TOKEN","GITHUB_TOKEN","GITLAB_TOKEN","OPENAI_ORG_ID","AWS_SESSION_TOKEN"}}
 
 
+def hidden():
+    return {"creationflags":subprocess.CREATE_NO_WINDOW} if os.name=="nt" else {}
+
+
 def worker_run(args, *, cwd, env):
     """Stop OpenCode's own retry before letting the persistent scheduler take over."""
     with subprocess.Popen(args,cwd=cwd,env=env,stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,**hidden()) as proc:
         timer = threading.Timer(240,proc.kill)
         timer.daemon = True
         timer.start()
@@ -262,7 +270,7 @@ API_KEYS = {"openai": "AISHIFT_OPENAI_KEY", "claude": "AISHIFT_CLAUDE_KEY",
             "gemini": "AISHIFT_GEMINI_KEY"}
 
 
-def complete(route, prompt):
+def complete(route, prompt, *, api_key=None):
     model, kind = route["model"], route["kind"]
     if kind == "free" and model not in free_models():
         raise Failure("catalog_changed")
@@ -274,7 +282,7 @@ def complete(route, prompt):
     else:
         if not route.get("confirmed") or route["expiry"] <= time.time():
             raise Failure("expired")
-        key = os.environ.get(API_KEYS[kind])
+        key = api_key if api_key is not None else os.environ.get(API_KEYS[kind])
         if not key:
             raise Failure("auth")
         if kind == "claude":

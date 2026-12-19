@@ -33,7 +33,7 @@ def free_routes(models):
     return [dict(kind="free", model=m, confirmed=True) for m in models]
 
 
-def checked(routes):
+def checked(routes, *, maximum=12):
     """Retain only public route descriptors, never credential fields."""
     if not isinstance(routes, list):
         raise ValueError("모델 목록 형식 오류")
@@ -52,7 +52,7 @@ def checked(routes):
                 raise ValueError("공유 한도 이름을 확인하세요.")
             item["group"] = route["group"]
         cleaned.append(item)
-    validate(cleaned)
+    validate(cleaned, maximum=maximum)
     return cleaned
 
 

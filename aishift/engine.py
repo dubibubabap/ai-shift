@@ -22,9 +22,9 @@ def clean(value, limit, optional=False):
     return value.strip()
 
 
-def validate(routes):
-    if not isinstance(routes, list) or not 1 <= len(routes) <= 12:
-        raise ValueError("연결을 1~12개 선택하세요.")
+def validate(routes, *, maximum=12):
+    if not isinstance(routes, list) or not 1 <= len(routes) <= maximum:
+        raise ValueError(f"연결을 1~{maximum}개 선택하세요.")
     checked, seen = [], set()
     for raw in routes:
         if not isinstance(raw, dict):
@@ -101,7 +101,7 @@ class Engine:
                 self.limits = json.loads(raw)
                 continue
             job = json.loads(raw)
-            if self.scope and (self.scope=="panel") != (job["project"]=="OpenCode"):
+            if self.scope and (self.scope in ("panel","desktop")) != (job["project"]=="OpenCode"):
                 continue
             self.jobs[key] = job
             for step in job["steps"]:
@@ -133,7 +133,7 @@ class Engine:
         elif external:
             routes, roles, merge = [], ["Gemini 웹"], False
         else:
-            routes = validate(routes)
+            routes = validate(routes,maximum=32 if self.scope=="desktop" else 12)
         steps = [new_step(r,i) for i,r in enumerate(roles)]
         if len(roles)>1 and merge:
             steps.append(new_step("종합",final=True))
@@ -213,6 +213,13 @@ class Engine:
             step.update(state="done",result=result,model="gemini-web")
             self.save(job,"외부 결과 저장 · 사용자 검토 필요")
 
+    def limit(self, route, now):
+        if route["kind"]=="free":
+            shared=self.limits.get("free:*")
+            if shared and shared["until"]>now:
+                return shared
+        return self.limits.get(route["group"])
+
     def choose(self, job, step, now):
         routes = job["routes"]
         primary = [r for r in routes if r["kind"] in ("subscription","demo")]
@@ -224,19 +231,25 @@ class Engine:
         credits = sorted((r for r in routes if r["kind"] in ai.API_KEYS
                           and r["expiry"]>now), key=lambda r:r["expiry"])
         local = [r for r in routes if r["kind"]=="local"]
-        if job.get("panel_mode") in ("auto","fast","safe") or (self.scope=="dashboard" and (primary or free or local)):
+        mode = job.get("panel_mode")
+        if ((self.scope!="desktop" and str(mode).startswith("desktop-"))
+                or mode in ("auto","fast","safe")
+                or (self.scope=="dashboard" and (primary or free or local))):
             credits = []
-        first = [rotate(primary),rotate(free)] if self.scope=="dashboard" or job.get("panel_mode") in ("auto","fast") else [rotate(free),rotate(primary)]
+        first = [rotate(primary),rotate(free)] if self.scope in ("dashboard","desktop") or job.get("panel_mode") in ("auto","fast") else [rotate(free),rotate(primary)]
         for tier in (*first,credits,rotate(local)):
             blocked = []
             for route in tier:
-                meta = self.limits.get(route["group"])
+                meta = self.limit(route,now)
                 if not meta or (meta["until"] and meta["until"]<=now):
                     return route
                 blocked.append(meta)
-            if any(m["reason"]!="exhausted" for m in blocked):
+            advance={"exhausted"}
+            if self.scope=="desktop":
+                advance.update(("auth","catalog_changed"))
+            if any(m["reason"] not in advance for m in blocked):
                 break
-        relevant = [self.limits[r["group"]] for r in routes if r["group"] in self.limits]
+        relevant = [m for r in routes if (m:=self.limit(r,now))]
         times = [m["until"] for m in relevant if m["until"]>now]
         return min(times,default=0)
 
@@ -250,7 +263,8 @@ class Engine:
                     token = (job["id"],idx)
                     if token in self.active or step["state"] not in ("queued","waiting") or step["wake"]>now:
                         continue
-                    if step["final"] and any(s["state"]!="done" for s in job["steps"][:idx]):
+                    sequential=job.get("panel_mode")=="desktop-check"
+                    if (step["final"] or sequential) and any(s["state"]!="done" for s in job["steps"][:idx]):
                         continue
                     route = self.choose(job,step,now)
                     if not isinstance(route,dict):
@@ -311,10 +325,15 @@ class Engine:
                 self.save(job,step["role"]+" · 결과 저장")
                 return
             reason = failure.reason
+            if reason=="free_limit" and route["kind"]=="free":
+                reason="exhausted"
+                self.limits["free:*"]=dict(reason=reason,until=time.time()+(failure.delay or 60),retry=1)
             if reason in ("cooldown","exhausted","auth","connection","missing_cli","expired","catalog_changed"):
                 old = self.limits.get(route["group"],{})
                 retry = old.get("retry",0)+1
                 delay = failure.delay
+                if self.scope=="desktop" and reason in ("auth","catalog_changed"):
+                    delay=300
                 if reason=="cooldown" and retry>2:
                     delay = max(delay, min(3600,60*2**min(retry-2,6)))
                 if reason in ("cooldown","exhausted") and not delay:

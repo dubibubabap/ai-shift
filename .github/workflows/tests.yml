@@ -26,7 +26,7 @@ jobs:
       - run: node --check aishift/ui/app.js
   release:
     needs: tests
-    if: github.event_name == 'push' && github.repository == 'annq1234-jpg/ai-shift' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release AI Shift v2.2.0:')
+    if: github.event_name == 'push' && github.repository == 'annq1234-jpg/ai-shift' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release AI Shift v2.3.0:')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -36,4 +36,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v2.2.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'AI Shift v2.2.0' --notes 'Windows 실행 호환성, 로컬 전용 모드, 단일 역할 요청, 비용·전송·연결 진단, 프로젝트별 저장과 한도 인계 개선. 사용 전 README와 VERIFY.md를 확인하세요. 직접 API의 자동 사용은 기본 차단됩니다.'
+          gh release create v2.3.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'AI Shift v2.3.0' --notes 'Windows에서는 Install-Desktop.cmd를 실행하세요. OpenCode 데스크톱 연결 설정, 선택형 OmniRoute, 승인된 경로 자동 인계, 작업 메모와 교차검증을 추가했습니다. 직접 API는 무료 적용과 유료 전환 차단을 확인한 경우만 허용하세요. 사용 전 DESKTOP.md에서 비용과 전송 범위를 확인하세요.'
